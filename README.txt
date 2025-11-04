@@ -1,4 +1,5 @@
-Listas Empaque CMP - Streamlit App (v2)
+
+Listas Empaque CMP - Streamlit App (v3)
 =================================
 
 Nombre de la app deseada: listas-empaque-cmp.streamlit.app
@@ -22,5 +23,5 @@ Uso:
 - Descarga el Excel consolidado (cada lista en su propia hoja).
 
 Notas:
-- El nombre del archivo final utiliza la fecha actual: LISTAS_DE_EMPAQUE_YYYY-MM-DD.xlsx
+- El nombre del archivo final utiliza la fecha actual: Listas_Empaque_CMP_YYYY-MM-DD.xlsx
 - Los nombres de hoja se truncan a 31 caracteres para compatibilidad con Excel.
