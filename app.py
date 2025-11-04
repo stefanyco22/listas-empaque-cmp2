@@ -1,130 +1,90 @@
 import streamlit as st
 import pandas as pd
 import io
-import unicodedata
 from datetime import datetime
 
 st.set_page_config(page_title="📦 Sistema de Consolidación de Listas de Empaque CMP", layout="centered")
 
-def normalize_text(s):
-    if pd.isna(s):
-        return ""
-    s = str(s)
-    s = s.strip().lower()
-    s = ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Mn')
-    return s
+st.markdown("<h1 style='color:#004080;text-align:center;'>📦 Sistema de Consolidación de Listas de Empaque CMP</h1>", unsafe_allow_html=True)
+st.write("Sube primero el archivo **CONSOLIDADO.xlsx** y luego una o varias **Listas de Empaque**.")
 
-def find_exact_header_row(df_no_header, targets):
-    max_search = min(80, df_no_header.shape[0])
-    for r in range(max_search):
-        row = df_no_header.iloc[r].fillna("").astype(str).tolist()
-        norm = [normalize_text(x) for x in row]
-        mapping = {}
-        found_all = True
-        for t_norm, key in targets.items():
-            idx = next((i for i, v in enumerate(norm) if v == normalize_text(t_norm)), None)
-            if idx is None:
-                # fallback: contains
-                idx = next((i for i, v in enumerate(norm) if normalize_text(t_norm).replace('.','').split()[0] in v), None)
-            if idx is None:
-                found_all = False
-                break
-            mapping[key] = idx
-        if found_all:
-            return r, mapping
-    return None, {}
+# --- Subir consolidado ---
+st.subheader("1️⃣ Subir archivo CONSOLIDADO (.xlsx) – columnas: DESPACHO, COD., DESCRIPCION")
+file_consol = st.file_uploader("Cargar CONSOLIDADO", type=["xlsx"], key="consol")
 
-# Styles
-st.markdown(
-    """
-    <style>
-    .stApp { background-color: #f6fbff; }
-    .header {background:#0b5ed7; padding:14px; border-radius:8px; color:white}
-    .card {background: white; padding:12px; border-radius:8px; box-shadow:0 1px 3px rgba(0,0,0,0.08);}
-    .small {font-size:13px; color:#334155}
-    .btn {background:#0b5ed7; color:white; padding:8px 12px; border-radius:6px;}
-    </style>
-    """, unsafe_allow_html=True
-)
+df_consol = None
+if file_consol:
+    df_consol_raw = pd.read_excel(file_consol, dtype=str)
+    df_consol_raw.columns = df_consol_raw.columns.str.strip().str.upper()
 
-st.markdown('<div class="header"><h2>📦 Sistema de Consolidación de Listas de Empaque CMP</h2></div>', unsafe_allow_html=True)
-st.write("Sube primero el archivo **CONSOLIDADO.xlsx** y luego una o varias **Listas de Empaque**. La app detecta la fila de encabezado exacta y extrae los datos debajo (rellenando No. de Caja).")
+    # Buscar columnas similares
+    col_cod = next((c for c in df_consol_raw.columns if "COD" in c), None)
+    col_desc = next((c for c in df_consol_raw.columns if "DESC" in c), None)
 
-consolidado_file = st.file_uploader("📘 Subir archivo CONSOLIDADO (.xlsx) — columnas: DESPACHO, COD., DESCRIPCION", type=["xlsx"])
-if consolidado_file:
-    try:
-        df_consol_raw = pd.read_excel(consolidado_file)
-    except Exception as e:
-        st.error(f"Error leyendo CONSOLIDADO: {e}")
-        st.stop()
+    if not col_cod or not col_desc:
+        st.error("❌ No se encontraron las columnas 'COD.' y 'DESCRIPCION' en el CONSOLIDADO.")
+    else:
+        df_consol = df_consol_raw[[col_cod, col_desc]].dropna()
+        st.success("✅ Consolidado cargado correctamente.")
+        if st.checkbox("Ver primeras filas del CONSOLIDADO"):
+            st.dataframe(df_consol.head())
 
-    cols_norm = [normalize_text(c) for c in df_consol_raw.columns]
-    df_consol_raw.columns = cols_norm
-    cod_col = next((c for c in df_consol_raw.columns if 'cod' in c), None)
-    desc_col = next((c for c in df_consol_raw.columns if 'descripcion' in c), None)
-    if cod_col is None or desc_col is None:
-        st.error("El CONSOLIDADO debe contener columnas que incluyan 'COD' y 'DESCRIPCION'.")
-        st.stop()
-    st.success("✅ Consolidado cargado correctamente.")
-    if st.checkbox("Ver primeras filas del CONSOLIDADO"):
-        st.dataframe(df_consol_raw.head())
+# --- Subir listas de empaque ---
+st.subheader("2️⃣ Subir una o varias Listas de Empaque (.xlsx)")
+files_empaque = st.file_uploader("Cargar Listas de Empaque", type=["xlsx"], accept_multiple_files=True, key="listas")
 
-    mapping = dict(zip(df_consol_raw[cod_col].astype(str).str.strip(), df_consol_raw[desc_col].astype(str).str_strip() if hasattr(df_consol_raw[desc_col],'astype') else df_consol_raw[desc_col].astype(str)))
+if df_consol is not None and files_empaque:
+    consol_map = dict(zip(df_consol.iloc[:,0].astype(str).str.strip(), df_consol.iloc[:,1]))
 
-    lista_files = st.file_uploader("📄 Subir Listas de Empaque (.xlsx) - puedes seleccionar varias", type=["xlsx"], accept_multiple_files=True)
-    if lista_files:
-        st.info(f"Se han subido {len(lista_files)} archivo(s). Procesando...")
-        resultados = {}
-        problemas = []
-        targets = {"No. de Caja":"caja", "Número de Parte":"parte", "Numero de Parte":"parte", "Cantidad Empacada":"cantidad", "Cantidad Empac.":"cantidad"}
-        for lista_file in lista_files:
-            try:
-                raw = pd.read_excel(io.BytesIO(lista_file.getvalue()), header=None)
-            except Exception as e:
-                problemas.append((lista_file.name, f"Error lectura: {e}"))
+    resultados = {}
+    for f in files_empaque:
+        try:
+            df_raw = pd.read_excel(f, header=None, dtype=str)
+            header_row, cols = None, []
+
+            # Detectar encabezados
+            for i, row in df_raw.iterrows():
+                joined = " ".join(str(v).upper() for v in row.tolist())
+                if "NO." in joined and "PARTE" in joined and "EMPACADA" in joined:
+                    header_row = i
+                    break
+
+            if header_row is None:
+                st.warning(f"⚠️ No se encontraron encabezados en {f.name}. Saltado.")
                 continue
 
-            header_row, cols_idx = find_exact_header_row(raw, targets)
-            if header_row is None or not cols_idx:
-                problemas.append((lista_file.name, "No se encontró la fila de encabezado exacta con 'No. de Caja', 'Número de Parte' y 'Cantidad Empacada'"))
+            df = pd.read_excel(f, skiprows=header_row + 1, dtype=str)
+            df.columns = df.columns.str.strip().str.upper()
+
+            col_caja = next((c for c in df.columns if "CAJA" in c), None)
+            col_parte = next((c for c in df.columns if "PARTE" in c), None)
+            col_cant = next((c for c in df.columns if "EMPACADA" in c), None)
+
+            if not all([col_caja, col_parte, col_cant]):
+                st.warning(f"⚠️ Columnas esperadas no encontradas en {f.name}.")
                 continue
 
-            col_caja = cols_idx.get('caja')
-            col_parte = cols_idx.get('parte')
-            col_cant = cols_idx.get('cantidad')
+            df_extract = df[[col_caja, col_parte, col_cant]].copy()
+            df_extract.columns = ["No. de Caja", "Número de Parte", "Cantidad Empacada"]
+            df_extract["No. de Caja"].fillna(method="ffill", inplace=True)
+            df_extract["Descripción"] = df_extract["Número de Parte"].astype(str).str.strip().map(consol_map).fillna("NO ENCONTRADO")
 
-            data = raw.iloc[header_row+1:, [col_caja, col_parte, col_cant]].copy()
-            data.columns = ["No. de Caja", "Número de Parte", "Cantidad Empacada"]
+            # Agregar columnas vacías
+            for c in ["CANTIDAD FISICA","U/M","U/M POR CADA","ORDEN DE PRODUCCION","LOTE","OBSERVACION"]:
+                df_extract[c] = ""
 
-            data["No. de Caja"] = data["No. de Caja"].ffill()
-            data["Número de Parte"] = data["Número de Parte"].astype(str).str.strip()
-            data["Descripción"] = data["Número de Parte"].map(mapping).fillna("NO ENCONTRADO")
+            resultados[f.name] = df_extract
 
-            data["CANTIDAD FISICA"] = ""
-            data["U/M"] = ""
-            data["U/M POR CADA"] = ""
-            data["ORDEN DE PRODUCCION"] = ""
-            data["LOTE"] = ""
-            data["OBSERVACION"] = ""
+        except Exception as e:
+            st.error(f"Error procesando {f.name}: {e}")
 
-            sheet_name = lista_file.name.replace(".xlsx","")
-            resultados[sheet_name[:31]] = data
+    if resultados:
+        fecha = datetime.now().strftime("%Y%m%d")
+        with pd.ExcelWriter(f"LISTAS_EMPAQUE_CMP_{fecha}.xlsx", engine="xlsxwriter") as writer:
+            for nombre, df in resultados.items():
+                hoja = nombre.replace(".xlsx", "")[:30]
+                df.to_excel(writer, index=False, sheet_name=hoja)
 
-        if len(resultados) == 0:
-            st.warning("No se pudo procesar ninguna lista. Revisa los errores:")
-            for p in problemas:
-                st.write("•", p[0], "-", p[1])
-        else:
-            buffer = io.BytesIO()
-            timestamp = datetime.now().strftime("%Y-%m-%d")
-            out_fname = f"Listas_Empaque_CMP_{timestamp}.xlsx"
-            with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-                for sheet_name, df_out in resultados.items():
-                    df_out.to_excel(writer, sheet_name=sheet_name, index=False)
-            buffer.seek(0)
-            st.success("✅ Consolidación completada correctamente.")
-            st.download_button("⬇️ Descargar Excel consolidado", data=buffer, file_name=out_fname, mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            if problemas:
-                st.warning("Algunos archivos tuvieron problemas:")
-                for p in problemas:
-                    st.write("•", p[0], "-", p[1])
+        with open(f"LISTAS_EMPAQUE_CMP_{fecha}.xlsx", "rb") as f_out:
+            st.download_button("⬇️ Descargar Consolidado Final", f_out, file_name=f"LISTAS_EMPAQUE_CMP_{fecha}.xlsx")
+        st.success("✅ Procesamiento completado correctamente.")
